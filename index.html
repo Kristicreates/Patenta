@@ -90,7 +90,7 @@ function rec(n,correct){const r=S.qs[n]||{s:0,w:0,k:0};r.s++;if(correct){r.k++}e
 function weight(n){const r=S.qs[n];if(!r)return 3;if(r.w&&r.k<2)return 8;if(r.k>=3)return .4;return 1}
 function pickWeighted(list){let tot=0;const ws=list.map(n=>{const w=weight(n);tot+=w;return w});let x=Math.random()*tot;for(let i=0;i<list.length;i++){x-=ws[i];if(x<=0)return list[i]}return list[list.length-1]}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-function topicStats(i){const t=T[i];let seen=0,known=0,tot=t.to-t.from+1;for(let n=t.from;n<=t.to;n++){const r=S.qs[n];if(r){seen++;if(r.k>=2)known++}}return{tot,seen,known}}
+function topicStats(i){const t=T[i];let seen=0,known=0,right=0,tot=t.to-t.from+1;for(let n=t.from;n<=t.to;n++){const r=S.qs[n];if(r){seen++;if(r.k>=1)right++;if(r.k>=2)known++}}return{tot,seen,known,right}}
 
 // glossary hints for a sentence
 const G=D.glossary.map(([cat,sq,en])=>({sq,en,keys:sq.replace(/\(.*?\)/g,'').split('/').map(s=>s.trim().toLowerCase()).filter(s=>s.length>2)}));
@@ -143,8 +143,8 @@ function home(){
 /* ---------- TOPICS ---------- */
 function topics(){
   app.innerHTML=`<button class="back" id="bk">‹ Home</button><h2>Study by topic</h2>
-  <button class="big" id="all"><b>All topics, mixed</b><span>${Q.length} questions</span></button>`+
-  T.map((t,i)=>{const s=topicStats(i);return `<button class="big" data-i="${i}"><div class="topic"><div><div class="t">${esc(t.en)}</div><div class="s">${esc(t.sq)} · ${s.tot} questions</div></div><span class="pill">${s.known} known</span></div><div class="bar"><i style="width:${Math.round(s.known/s.tot*100)}%"></i></div></button>`}).join('');
+  <button class="big" id="all"><b>All topics</b><span>${Object.keys(S.qs).length}/${Q.length} done</span></button>`+
+  T.map((t,i)=>{const s=topicStats(i);return `<button class="big" data-i="${i}"><div class="topic"><div><div class="t">${esc(t.en)}</div><div class="s">${esc(t.sq)} · ${s.tot} questions</div></div><span class="pill">${s.seen}/${s.tot} done${s.seen?` · ${s.right} right`:''}</span></div><div class="bar"><i style="width:${Math.round(s.seen/s.tot*100)}%"></i></div></button>`}).join('');
   $('bk').onclick=home;
   $('all').onclick=()=>study(Q.map(q=>q[0]),'All topics');
   app.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const t=T[+b.dataset.i];const l=[];for(let n=t.from;n<=t.to;n++)l.push(n);study(l,t.en)});
@@ -153,12 +153,23 @@ function topics(){
 
 /* ---------- STUDY ---------- */
 function study(list,title){
-  let showEn=false,count=0,right=0,last=null;
+  let showEn=false,count=0,right=0,last=null,retry=[],announced=false;
+  function pick(){
+    const due=retry.findIndex(r=>r.at<=count);
+    if(due>=0) return retry.splice(due,1)[0].n;
+    const un=list.find(n=>!S.qs[n]&&n!==last);
+    if(un!==undefined) return un;
+    let n;do{n=pickWeighted(list)}while(list.length>1&&n===last);return n;
+  }
   function next(){
-    let n;do{n=pickWeighted(list)}while(list.length>1&&n===last);last=n;
+    const doneNow=list.filter(n=>S.qs[n]).length;
+    if(doneNow===list.length&&!announced&&title!=='My mistakes'&&count>0&&list.some(n=>true)){announced=true;
+      app.innerHTML=`<button class="back" id="bk">‹ Back</button><div class="card result pass"><h2>Topic complete!</h2><div>You have answered all ${list.length} questions in ${esc(title)}.</div><div class="note" style="margin-top:8px">From now on you'll practise the ones you got wrong most, plus some random ones.</div></div><button class="next" id="go">Keep practising</button>`;
+      $('bk').onclick=()=>topics();$('go').onclick=next;window.scrollTo(0,0);return}
+    const n=pick();last=n;
     const q=byN[n];let answered=false;
     app.innerHTML=`<button class="back" id="bk">‹ Back</button>
-    <div class="qhead"><span>${esc(title)}</span><span>${right}/${count} right</span></div>
+    <div class="qhead"><span>${esc(title)} · ${list.filter(n=>S.qs[n]).length}/${list.length} done</span><span>${right}/${count} right today</span></div>
     <div class="card">${figHtml(q)}<p class="sq">${esc(q[1])}</p>
     <div class="tools"><button class="chip ${showEn?'on':''}" id="en">EN</button><span class="note" style="align-self:center">#${n}</span></div>
     <div id="enb">${showEn?enBlock(q,true):''}</div>
@@ -167,7 +178,7 @@ function study(list,title){
     $('bk').onclick=()=>title==='My mistakes'?home():topics();
     $('en').onclick=()=>{showEn=!showEn;S.enTaps+=showEn?1:0;save();$('en').classList.toggle('on',showEn);$('enb').innerHTML=showEn?enBlock(q,true):''};
     app.querySelectorAll('.tf button').forEach(b=>b.onclick=()=>{
-      if(answered)return;answered=true;const v=+b.dataset.v,ok=v===q[4];count++;if(ok)right++;rec(n,ok);
+      if(answered)return;answered=true;const v=+b.dataset.v,ok=v===q[4];count++;if(ok)right++;rec(n,ok);if(!ok&&list.length>4)retry.push({n,at:count+4});
       app.querySelectorAll('.tf button').forEach(x=>{if(+x.dataset.v===q[4])x.classList.add('right');else if(x===b)x.classList.add('wrong')});
       $('fb').innerHTML=`<div class="fb ${ok?'ok':'bad'}">${ok?'Correct!':'Not quite. The answer is '+(q[4]?'Saktë (True)':'Gabim (False)')+'.'}</div>${showEn?'':enBlock(q)}${explain(q)}<button class="next" id="nx">Next question</button>`;
       $('nx').onclick=next;
